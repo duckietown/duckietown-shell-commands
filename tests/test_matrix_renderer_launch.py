@@ -1,6 +1,8 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.parse import parse_qs, urlsplit
 
 from matrix.run import command as renderer_command
@@ -82,3 +84,70 @@ class MatrixRendererLaunchTests(unittest.TestCase):
         error.assert_called_once_with(
             "You cannot use --no-spectator-cameras and --no-tutorial together."
         )
+
+    def test_trace_observes_renderer_log_and_shutdown_in_every_verbosity_mode(self):
+        for verbosity in ([], ["--verbose"], ["--profiler"], ["--live-profiler"]):
+            with self.subTest(verbosity=verbosity), TemporaryDirectory() as directory:
+                root = Path(directory)
+                log = root / "renderer.log"
+                shutdown = renderer_command.EXTERNAL_SHUTDOWN_REQUEST
+                log.write_text(f"session snapshot\n{shutdown}", encoding="utf-8")
+                recording = Mock(output=root / "capture.trace")
+                configured = renderer_command.RendererLaunchConfiguration(
+                    app_bin=None,
+                    app_config=[],
+                    app_path="/test/renderer",
+                    app_prefix=[],
+                    os_family="macos",
+                    renderer_log_path=log,
+                )
+                flags = ["--trace", "--os-family", "macos", *verbosity]
+                with (
+                    patch.object(renderer_command.DTCommand, "parser", self.parser),
+                    patch.dict(renderer_command.os.environ, {
+                        renderer_command.TRACE_OUTPUT_ENV: str(recording.output),
+                    }),
+                    patch.object(renderer_command, "should_run_host_renderer_only", return_value=True),
+                    patch.object(renderer_command, "should_delegate_matrix_run", return_value=False),
+                    patch.object(renderer_command, "resolve_delegated_engine_host", return_value=None),
+                    patch.object(renderer_command, "RendererTrace", return_value=recording),
+                    patch.object(renderer_command, "configure_renderer_launch", return_value=configured),
+                    patch.object(renderer_command, "get_macos_app_executable", return_value="/test/renderer"),
+                    patch.object(renderer_command, "launch_renderer_process", return_value=(Mock(), Mock())),
+                    patch.object(renderer_command.os, "makedirs"),
+                    patch.object(renderer_command.time, "sleep"),
+                    patch.object(renderer_command, "join_renderer") as join,
+                    patch.object(renderer_command, "write_renderer_output") as output,
+                ):
+                    renderer_command.DTCommand.command(self.shell, flags)
+
+                shutdown_event = join.call_args.args[3]
+                self.assertIsNotNone(shutdown_event)
+                self.assertTrue(shutdown_event.is_set())
+                lines = [call("session snapshot"), call(shutdown)]
+                self.assertEqual(recording.observe_renderer_line.call_args_list, lines)
+                self.assertEqual(
+                    output.call_args_list,
+                    [call("session snapshot\n"), call(shutdown)] if verbosity else [],
+                )
+
+    def test_delegated_exit_reports_only_unexpected_failures_and_cleans_up(self):
+        flags = ["--standalone", "--sandbox"]
+        engine = self.shell.include.matrix.engine.run.make_engine.return_value
+        with (
+            patch.object(renderer_command.DTCommand, "parser", self.parser),
+            patch.object(renderer_command, "should_run_host_renderer_only", return_value=False),
+            patch.object(renderer_command, "should_delegate_matrix_run", return_value=True),
+            patch.object(renderer_command, "resolve_delegated_engine_host", return_value=None),
+            patch.object(renderer_command, "delegate_matrix_run_to_host", side_effect=[130, 1]),
+            patch.object(renderer_command.dtslogger, "error") as error,
+        ):
+            renderer_command.DTCommand.command(self.shell, flags)
+
+            error.assert_not_called()
+            engine.stop.assert_called_once()
+
+            renderer_command.DTCommand.command(self.shell, flags)
+
+            error.assert_called_once_with("Host-side 'dts matrix run' exited with code 1.")
+            self.assertEqual(engine.stop.call_count, 2)
