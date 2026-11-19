@@ -1,9 +1,8 @@
 import os
-import signal
 
 from dt_data_api import TransferStatus
 from dt_shell import DTCommandAbs, dtslogger
-from utils.data_endpoint_utils import create_data_client, get_storage_endpoint
+from utils.data_endpoint_utils import create_data_client, get_storage_endpoint, wait_for_transfer
 from utils.misc_utils import human_size
 from utils.progress_bar import ProgressBar
 
@@ -115,13 +114,7 @@ Where <space> can be one of {str(VALID_SPACES)}.
         handler = storage.download(parsed.object, parsed.file)
         handler.register_callback(cb)
 
-        # capture SIGINT and abort
-        signal.signal(signal.SIGINT, lambda *_: handler.abort())
-
-        # wait for the download to finish
-        handler.join()
-
-        # check status
+        wait_for_transfer(handler)
         check_status(handler)
 
         # if we got here, the download is completed

@@ -1,12 +1,11 @@
 import os
-import signal
 import tempfile
 import time
 
 from dt_data_api import TransferStatus
 from dt_shell import DTCommandAbs, dtslogger
 
-from utils.data_endpoint_utils import create_data_client, get_storage_endpoint
+from utils.data_endpoint_utils import create_data_client, get_storage_endpoint, wait_for_transfer
 from utils.misc_utils import human_size, human_time
 from utils.progress_bar import ProgressBar
 
@@ -54,8 +53,7 @@ class DTCommand(DTCommandAbs):
 
                 handler.register_callback(update_progress)
                 update_progress(handler)
-                signal.signal(signal.SIGINT, lambda *_: handler.abort())
-                handler.join()
+                wait_for_transfer(handler)
                 elapsed = time.monotonic() - started_at
 
                 if handler.status == TransferStatus.STOPPED:

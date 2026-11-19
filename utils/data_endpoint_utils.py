@@ -1,4 +1,6 @@
-from dt_data_api import DataClient
+import signal
+
+from dt_data_api import DataClient, TransferHandler
 from dt_data_api.constants import STORAGE_ENDPOINT_URLS
 from dt_shell import UserError
 
@@ -59,3 +61,12 @@ def get_public_storage_url(shell, object_path: str) -> str:
 
 def create_data_client(shell, token: str = None) -> DataClient:
     return DataClient(token, storage_endpoints=get_storage_endpoints(shell))
+
+
+def wait_for_transfer(transfer: TransferHandler) -> None:
+    """Let Ctrl+C abort the transfer without changing the caller's handler afterward."""
+    previous_handler = signal.signal(signal.SIGINT, lambda *_: transfer.abort())
+    try:
+        transfer.join()
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)

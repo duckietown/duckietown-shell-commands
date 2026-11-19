@@ -1,8 +1,6 @@
-import signal
-
 from dt_shell import DTCommandAbs, dtslogger
 
-from utils.data_endpoint_utils import create_data_client, get_storage_endpoint
+from utils.data_endpoint_utils import create_data_client, get_storage_endpoint, wait_for_transfer
 
 VALID_SPACES = ["user", "public", "private"]
 
@@ -75,11 +73,7 @@ Where <space> can be one of {str(VALID_SPACES)}.
         )
         handler = storage.download(parsed.object)
 
-        # capture SIGINT and abort
-        signal.signal(signal.SIGINT, lambda *_: handler.abort())
-
-        # wait for the download to finish
-        handler.join()
+        wait_for_transfer(handler)
 
         # if we got here, the download is completed
         dtslogger.info("Download complete!")

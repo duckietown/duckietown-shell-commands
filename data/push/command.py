@@ -1,12 +1,11 @@
 import os
 import contextlib
-import signal
 import subprocess
 import tempfile
 
 from dt_data_api import TransferStatus
 from dt_shell import DTCommandAbs, dtslogger
-from utils.data_endpoint_utils import create_data_client, get_storage_endpoint
+from utils.data_endpoint_utils import create_data_client, get_storage_endpoint, wait_for_transfer
 from utils.misc_utils import human_size
 from utils.progress_bar import ProgressBar
 
@@ -157,10 +156,7 @@ Where <space> can be one of {str(VALID_SPACES)}.
             )
             handler = storage.upload(object_fpath, parsed.object)
             handler.register_callback(cb)
-            # capture SIGINT and abort
-            signal.signal(signal.SIGINT, lambda *_: handler.abort())
-            # wait for the upload to finish
-            handler.join()
+            wait_for_transfer(handler)
 
         # check status
         check_status(handler)
