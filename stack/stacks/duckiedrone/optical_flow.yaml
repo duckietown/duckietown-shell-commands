@@ -1,6 +1,11 @@
 # Optional Duckiedrone optical flow. It measures the drone's speed over the floor from the bottom
 # camera, the height from the `altitude` service and the IMU. It is not needed to fly on height alone.
 #
+# It also runs the hover controller, which holds a height and zero speed over the floor. It never
+# arms by itself: the dashboard's FLIGHT MODE bar (AUTO HOVER) starts and stops both services, and
+# the Auto Hover card sends it arm, take off, land and nudges. While it runs it sends PX4 a neutral
+# joystick, so the dashboard pauses its own joystick.
+#
 # It needs the camera calibration files of the robot in /data/config/calibrations; without them the
 # node does not start.
 #
@@ -28,6 +33,20 @@ services:
     network_mode: host
     environment:
       DT_LAUNCHER: duckiedrone-optical-flow
+    volumes:
+      - /data:/data
+      # avahi socket
+      - /var/run/avahi-daemon/socket:/var/run/avahi-daemon/socket
+
+  pid-controller:
+    image: ${REGISTRY}/duckietown/dt-ros2-core:ente-${ARCH}
+    container_name: pid-controller
+    restart: unless-stopped
+    network_mode: host
+    # a stop in flight lands first, which takes about 8 s
+    stop_grace_period: 20s
+    environment:
+      DT_LAUNCHER: duckiedrone-pid-controller-node
     volumes:
       - /data:/data
       # avahi socket
