@@ -45,6 +45,9 @@ services:
     network_mode: host
     # a stop in flight lands first, which takes about 8 s
     stop_grace_period: 20s
+    # stopped before optical-flow, so it lands with the speed hold still working
+    depends_on:
+      - optical-flow
     environment:
       DT_LAUNCHER: duckiedrone-pid-controller-node
     volumes:
