@@ -588,6 +588,15 @@ class DTCommand(DTCommandAbs):
                 if not success:
                     return
 
+            # the Duckiedrone's optical flow and hover controller are installed but not started, so
+            # they use no CPU until the dashboard's FLIGHT MODE bar (AUTO HOVER) starts them
+            if rtype == "duckiedrone":
+                stack = "duckiedrone/optical_flow"
+                dtslogger.info(f"Installing stack `{stack}` (not started: AUTO HOVER starts it)...")
+                success = shell.include.stack.up.command(shell, stack_up_options + ["--no-start", stack])
+                if not success:
+                    return
+
             # update non-active images
             if not parsed.no_pull:
                 for image in images:
