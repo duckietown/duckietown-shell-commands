@@ -38,7 +38,8 @@ class DTCommandConfiguration(DTCommandConfigurationAbs):
             "--standalone",
             default=False,
             action="store_true",
-            help="Run both engine and renderer",
+            help="Run both Engine and Renderer. Without --map or --sandbox, select a map "
+                 "in the local Renderer before starting the Engine.",
         )
         parser.add_argument(
             "--gym",
@@ -67,13 +68,19 @@ class DTCommandConfiguration(DTCommandConfigurationAbs):
             "--map",
             default=None,
             type=str,
-            help="Directory containing the map to load",
+            help="Map directory containing main.yaml on the launcher host, or a name with --embedded",
         )
         parser.add_argument(
             "--embedded",
             default=False,
             action="store_true",
-            help="Use the embedded map directory as the root directory for '--map'",
+            help="Use a map embedded in the Engine (requires --map)",
+        )
+        parser.add_argument(
+            "--environments",
+            default=1,
+            type=int,
+            help="Number of co-located environments (requires --standalone)",
         )
         parser.add_argument(
             "-e",
@@ -81,7 +88,9 @@ class DTCommandConfiguration(DTCommandConfigurationAbs):
             dest="engine_hostname",
             default=None,
             type=str,
-            help="Hostname or IP address of the engine to connect to",
+            help="Hostname or IP address of the Engine to connect to. In the Renderer Host panel, "
+                 "select a different address and optionally check Stop current Engine before saving. "
+                 "Only a launcher-owned Engine can be stopped, and only once the new Engine is ready.",
         )
         parser.add_argument(
             "-ep",
@@ -101,7 +110,7 @@ class DTCommandConfiguration(DTCommandConfigurationAbs):
             "--port-offset",
             default=0,
             type=int,
-            help="Port offset applied to the engine (sets -ep and -ewp automatically)"
+            help="Port offset applied to the Engine (also sets the Renderer control and WebSocket data ports)"
         )
         parser.add_argument(
             "-r",
@@ -185,6 +194,12 @@ class DTCommandConfiguration(DTCommandConfigurationAbs):
             help="Disable showing the tutorial",
         )
         parser.add_argument(
+            "--no-cinematics",
+            default=False,
+            action="store_true",
+            help="Skip the Renderer startup and shutdown cinematics",
+        )
+        parser.add_argument(
             "--profiler",
             default=False,
             action="store_true",
@@ -195,6 +210,116 @@ class DTCommandConfiguration(DTCommandConfigurationAbs):
             default=False,
             action="store_true",
             help="Continuously update profiling tables (requires -S/--standalone)",
+        )
+        parser.add_argument(
+            "--profiler-level",
+            choices=("counters", "timeline"),
+            default=None,
+            help="Collect counters only or include sampled camera timelines (default: timeline)",
+        )
+        parser.add_argument(
+            "--profiler-memory",
+            default=False,
+            action="store_true",
+            help="Collect native allocation bytes and GC marker time (requires --live-profiler and a Development Renderer)",
+        )
+        parser.add_argument(
+            "--profiler-no-table",
+            default=False,
+            action="store_true",
+            help="Omit table formatting from native live-profiler JSON snapshots",
+        )
+        parser.add_argument(
+            "--profiler-report-interval",
+            type=int,
+            default=None,
+            help="Positive live-profiler reporting interval in seconds (default: 1)",
+        )
+        parser.add_argument(
+            "--metal-capture",
+            default=False,
+            action="store_true",
+            help="Enable Metal GPU frame capture for the native macOS Renderer process (does not start a capture)",
+        )
+        parser.add_argument(
+            "--trace",
+            default=False,
+            action="store_true",
+            help="Record the native macOS Renderer with Instruments Metal System Trace",
+        )
+        parser.add_argument(
+            "--trace-export",
+            default=False,
+            action="store_true",
+            help="Export selected CPU/Metal XML tables beside the recording (requires --trace)",
+        )
+        parser.add_argument(
+            "--trace-template",
+            default=None,
+            metavar="PATH.tracetemplate",
+            help="Use a saved Instruments template containing Metal Application and Time Profiler (requires --trace)",
+        )
+        parser.add_argument(
+            "--trace-performance-state",
+            choices=("default", "minimum", "medium", "maximum"),
+            default=None,
+            help=(
+                "Verify the template and recording use this GPU performance selector; "
+                "non-default states require --trace-template saved with that state "
+                "(requires --trace; does not guarantee fixed hardware clocks)"
+            ),
+        )
+        for option, description in (
+            ("--trace-waiting-threads", "Record waiting-thread call stacks"),
+            ("--trace-kernel-callstacks", "Record kernel call stacks"),
+            ("--trace-context-switch-sampling", "Sample context switches"),
+        ):
+            parser.add_argument(
+                option,
+                default=False,
+                action="store_true",
+                help=f"{description} (requires --trace and Xcode recording-options support)",
+            )
+        parser.add_argument(
+            "--trace-start-session",
+            default=None,
+            type=int,
+            metavar="SESSION",
+            help=(
+                "Wait for Renderer session 1-1000000 before recording "
+                "(requires --trace --live-profiler; default: record at launch)"
+            ),
+        )
+        parser.add_argument(
+            "--trace-duration",
+            default=30,
+            type=int,
+            metavar="SECONDS",
+            help=(
+                "Request a stop after 1-300 seconds, or -1 until the Renderer exits "
+                "(default: 30; Instruments setup/shutdown can extend the run envelope)"
+            ),
+        )
+        parser.add_argument(
+            "--trace-window",
+            default=None,
+            type=int,
+            metavar="SECONDS",
+            help=(
+                "Retain only the last 1-60 seconds, or -1 for the entire recording; "
+                "this does not stop recording (default: 10, or the duration if shorter; "
+                "an equal-duration window retains the whole capture without rolling)"
+            ),
+        )
+        parser.add_argument(
+            "--trace-output",
+            default=None,
+            type=str,
+            metavar="PATH.trace",
+            help=(
+                "Save --trace to this path on the calling machine "
+                "(default: ~/.duckietown/duckiematrix/traces/<unique-name>.trace)"
+            ),
         )
         parser.add_argument(
             "--container-image",
@@ -209,10 +334,14 @@ class DTCommandConfiguration(DTCommandConfigurationAbs):
             help="Target renderer frame rate",
         )
         parser.add_argument(
-            "--cameras-only",
+            "--no-spectator-cameras",
             default=False,
             action="store_true",
-            help="Render sensor cameras without the spectator's 3D world view",
+            help=(
+                "Disable Main Camera, Bird View, and their associated controls. "
+                "Robot camera and telemetry views remain available. "
+                "Sensor publishing and external actuator control remain enabled."
+            ),
         )
         parser.add_argument(
             "--shm-path",
