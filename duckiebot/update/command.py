@@ -610,6 +610,16 @@ class DTCommand(DTCommandAbs):
             if not parsed.no_clean:
                 shell.include.duckiebot.clean.command(shell, [robot, "--all", "--yes", "--untagged"])
 
+            # the Duckiedrone's optical flow and hover controller are installed but not started, so
+            # they use no CPU until the dashboard's FLIGHT MODE bar (AUTO HOVER) starts them. This runs
+            # after the clean, which removes exited containers, e.g. after AUTO HOVER was switched off.
+            if rtype == "duckiedrone":
+                stack = "duckiedrone/optical_flow"
+                dtslogger.info(f"Installing stack `{stack}` (not started: AUTO HOVER starts it)...")
+                success = shell.include.stack.up.command(shell, stack_up_options + ["--no-start", stack])
+                if not success:
+                    return
+
         except KeyboardInterrupt:
             dtslogger.warning("Update interrupted by user.")
             return

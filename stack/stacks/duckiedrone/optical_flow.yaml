@@ -1,5 +1,7 @@
-# Optional Duckiedrone optical flow. It measures the drone's speed over the floor from the bottom
-# camera, the height from the `altitude` service and the IMU. It is not needed to fly on height alone.
+# Duckiedrone optical flow. It measures the drone's speed over the floor from the bottom camera, the
+# height from the `altitude` service and the IMU. It is not needed to fly on height alone.
+#
+# `dts duckiebot update` installs this stack without starting it, so it uses no CPU until it is used.
 #
 # It also runs the hover controller, which holds a height and zero speed over the floor. It never
 # arms by itself: the dashboard's FLIGHT MODE bar (AUTO HOVER) starts and stops both services, and
@@ -9,7 +11,7 @@
 # It needs the camera calibration files of the robot in /data/config/calibrations; without them the
 # node does not start.
 #
-# To start this stack and detach from the running containers, run the following command, where
+# To start this stack by hand instead of from the dashboard, run the following command, where
 # `DUCKIEDRONE_NAME` is the name of the Duckiedrone:
 #
 #   dts stack up -H DUCKIEDRONE_NAME -d duckiedrone/optical_flow

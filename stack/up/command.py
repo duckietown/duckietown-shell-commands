@@ -55,6 +55,12 @@ class DTCommand(DTCommandAbs):
             help="Remove containers of the project that the stack no longer declares",
         )
         parser.add_argument(
+            "--no-start",
+            action="store_true",
+            default=False,
+            help="Create the containers without starting them",
+        )
+        parser.add_argument(
             "-p",
             "--project",
             required=False,
@@ -93,6 +99,9 @@ class DTCommand(DTCommandAbs):
         # --remove-orphans
         if parsed.remove_orphans:
             docker_arguments.append("--remove-orphans")
+        # --no-start
+        if parsed.no_start:
+            docker_arguments.append("--no-start")
         # process each stack
         for stack in stacks:
             # TODO: When processing multiple stacks with a single project name, 
