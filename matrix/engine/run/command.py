@@ -10,7 +10,9 @@ from threading import Thread
 from typing import Optional, Dict
 
 import yaml
+from docker.errors import DockerException
 from docker.models.containers import Container
+from requests.exceptions import RequestException
 
 from dt_shell import DTCommandAbs, dtslogger, DTShell
 from utils.docker_utils import DEFAULT_REGISTRY, get_client_OLD, pull_image_OLD, get_endpoint_architecture
@@ -84,8 +86,22 @@ class MatrixEngine:
     def is_running(self) -> bool:
         return self.engine is not None and self.engine.status == "running"
 
-    def configure(self, shell: DTShell, parsed: argparse.Namespace) -> bool:
+    def configure(self, shell: DTShell, parsed: argparse.Namespace, *, defer_map: bool = False) -> bool:
         self.verbose = parsed.verbose or parsed.profiler or parsed.live_profiler
+        environments = getattr(parsed, "environments", 1)
+        if (
+            isinstance(environments, bool)
+            or not isinstance(environments, int)
+            or environments < 1
+        ):
+            dtslogger.error("--environments must be a positive integer.")
+            return False
+        if environments > 1 and (
+            parsed.renderers != 1 or parsed.links or parsed.build_assets
+        ):
+            dtslogger.error("Replicated environments require one Renderer, no physical links, "
+                            "and no --build-assets.")
+            return False
         if parsed.profiler and parsed.live_profiler:
             dtslogger.error("You cannot use --profiler and --live-profiler together.")
             return False
@@ -97,8 +113,15 @@ class MatrixEngine:
             dtslogger.error("Sandbox mode (--sandbox) and custom map (-m/--map) "
                             "cannot be used together.")
             return False
-        # make sure the map is given (when not in sandbox standalone mode)
-        if not map and not sandbox:
+        if sandbox and environments > 1:
+            dtslogger.error("The sandbox map contains scripts and cannot be replicated. "
+                            "Use --embedded --map loop with --environments instead.")
+            return False
+        if parsed.embedded and not map:
+            dtslogger.error("--embedded requires -m/--map.")
+            return False
+        # Only the combined launcher can fill in the map later.
+        if not map and not sandbox and not defer_map:
             dtslogger.error("You need to specify a map with -m/--map or choose to run in "
                             "--sandbox mode to use a default map.")
             return False
@@ -185,6 +208,8 @@ class MatrixEngine:
         # set the mode
         engine_mode = "realtime" if not parsed.simulation else "gym"
         engine_config["command"] += ["--mode", engine_mode]
+        if environments > 1:
+            engine_config["command"] += ["--environments", str(environments)]
         # set the number of renderers
         num_renderers = min(max(1, parsed.renderers), MAX_RENDERERS)
         engine_config["command"] += ["--renderers", str(num_renderers)]
@@ -194,7 +219,7 @@ class MatrixEngine:
                 "--maps-dir", "/maps",
                 "--map", map_name
             ]
-        else:
+        elif map_dir is not None:
             map_location = f"/maps/{map_name}"
             engine_config["volumes"] = {
                 map_dir: {
@@ -234,8 +259,8 @@ class MatrixEngine:
                     with open(connector_ports_fpath, "rt") as fin:
                         connector_ports = yaml.safe_load(fin).get("connector_ports", {})
             else:
-                # we are using an embedded map
-                connector_ports = DEFAULT_STATIC_NETWORK_PORTS
+                # The Renderer needs stable ports even before a map is picked.
+                connector_ports = DEFAULT_STATIC_NETWORK_PORTS.copy()
             # add ports that are not already defined
             for name, port in DEFAULT_STATIC_NETWORK_PORTS.items():
                 if (name not in connector_ports) or static_ports:
@@ -271,6 +296,8 @@ class MatrixEngine:
     def stop(self):
         if self.config is None:
             raise ValueError("Configure the engine first.")
+        if self.engine is None:
+            return
         dtslogger.info("Cleaning up containers...")
         if self.is_running:
             # noinspection PyBroadException
@@ -350,14 +377,20 @@ class MatrixEngine:
                 raise TimeoutError()
 
     def join(self) -> bool:
+        if self.engine is None:
+            dtslogger.warning("No Engine container to wait for.")
+            return False
+
         try:
-            # wait for the engine to terminate
             self.engine.wait()
-        except BaseException:
+            return True
+        except KeyboardInterrupt:
+            return False
+        except (DockerException, RequestException) as error:
+            dtslogger.warning("Could not wait for the Engine container: %s", error)
             return False
         finally:
             self.stop()
-        return True
 
 
 class DTCommand(DTCommandAbs):
@@ -365,13 +398,14 @@ class DTCommand(DTCommandAbs):
     help = f'Runs the {APP_NAME} engine'
 
     @staticmethod
-    def make_engine(shell: DTShell, parsed: argparse.Namespace, use_defaults: bool = False) \
+    def make_engine(shell: DTShell, parsed: argparse.Namespace, use_defaults: bool = False,
+                    *, defer_map: bool = False) \
             -> Optional[MatrixEngine]:
         if use_defaults:
             parsed = DTCommand._resolve_parsed([], parsed)
         # create engine
         engine = MatrixEngine()
-        configured = engine.configure(shell, parsed)
+        configured = engine.configure(shell, parsed, defer_map=defer_map)
         if not configured:
             return None
         # ---
