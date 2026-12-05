@@ -331,6 +331,15 @@ matrix:
       description: Run the DM renderer
     update:
       description: Update the DM
+ml:
+  description: Machine learning commands
+  subcommands:
+    benchmark:
+      description: Run a benchmark for an installed ML algorithm on the selected device
+    smoke:
+      description: Check the machine learning runtime on the selected device
+    test:
+      description: Validate an installed ML algorithm on the selected device
 profile:
   description: DTS profile commands
   subcommands:
