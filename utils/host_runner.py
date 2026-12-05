@@ -1229,7 +1229,7 @@ def _delegate_command_via_http(
                 request.add_header("Authorization", f"Bearer {token}")
             try:
                 with urllib_request.urlopen(request, timeout=timeout) as response:
-                    exit_code = 0
+                    exit_code = None
                     for raw_line in response:
                         line = raw_line.decode("utf-8", errors="replace")
                         parsed_exit_code = _parse_exit_code_line(line)
@@ -1238,6 +1238,8 @@ def _delegate_command_via_http(
                             continue
                         sys.stdout.write(line)
                         sys.stdout.flush()
+                    if exit_code is None:
+                        raise HostRunnerError("Host runner response ended without an exit code.")
                     return exit_code
             except urllib_error.HTTPError as error:
                 error_string = error.read()
