@@ -331,6 +331,21 @@ matrix:
       description: Run the DM renderer
     update:
       description: Update the DM
+ml:
+  description: Machine learning commands
+  subcommands:
+    benchmark:
+      description: Run an ML benchmark on one device or compare CPU with an accelerator
+    execute:
+      description: Run a saved ML policy against a local Duckiematrix Gym Engine
+    runs:
+      description: List saved ML checkpoint names
+    smoke:
+      description: Check the machine learning runtime on the selected device
+    test:
+      description: Validate ML algorithms on the selected device
+    train:
+      description: Train an ML policy against a local Duckiematrix Gym Engine
 profile:
   description: DTS profile commands
   subcommands:
