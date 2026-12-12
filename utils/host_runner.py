@@ -1288,9 +1288,10 @@ def delegate_command_to_host(
     requested_working_directory = cwd
     if requested_working_directory is None:
         requested_working_directory = os.getcwd()
-    working_directory = _normalize_host_delegated_cwd(
-        requested_working_directory,
-    )
+    if tuple(command_list) in (("matrix", "devel", "check"), ("matrix", "devel", "build")):
+        working_directory = str(Path(requested_working_directory).resolve(strict=True))
+    else:
+        working_directory = _normalize_host_delegated_cwd(requested_working_directory)
     payload = {
         "command": command_list,
         "argv": args_list,
