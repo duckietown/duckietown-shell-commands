@@ -314,6 +314,10 @@ matrix:
     devel:
       description: DM development commands
       subcommands:
+        build:
+          description: Build the DM renderer for Linux, macOS, Windows, or WebGL with Unity
+        check:
+          description: Compile the DM project and run its Unity Edit Mode tests
         release:
           description: Create a new release of the DM and push it to the DCSS
     dtps:
