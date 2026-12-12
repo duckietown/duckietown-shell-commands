@@ -16,12 +16,17 @@ GATEWAY_STATE_DIRECTORY = Path(USER_DATA_DIR) / "virtual_robots" / "gateway"
 GATEWAY_BACKENDS_FILENAME = "backends.json"
 GATEWAY_STATE_MOUNT = "/host-gateway-state"
 ROBOT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9]*")
+# Host ports published by the gateway leader. The 1xxxx/2xxxx targets are the nginx fleet
+# gateway inside the leader, which routes HTTP traffic to the right virtual robot by hostname.
 GATEWAY_PORT_MAPPINGS = [
     ["80", "18080", "tcp"],
     ["8080", "18081", "tcp"],
     ["9001", "19001", "tcp"],
     ["11411", "21411", "tcp"],
     ["11911", "21911", "tcp"],
+    # zenoh router (ROS 2): a raw TCP protocol with no hostname to route on, so it goes straight
+    # to the leader's own router. Only the leader is reachable at ROBOT_NAME.local:7447.
+    ["7447", "7447", "tcp"],
 ]
 
 
