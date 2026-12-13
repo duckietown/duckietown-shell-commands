@@ -1,4 +1,5 @@
 from collections import deque
+from collections.abc import Callable
 import argparse
 import json
 import os
@@ -797,6 +798,14 @@ def _forward_request_stdin_to_request_dir(
         chunk_index += 1
 
 
+def _write_stream_output(text: str, write_output: Callable[[str], None] | None) -> None:
+    if write_output is None:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    else:
+        write_output(text)
+
+
 def _drain_buffered_stream_text(
     request_file: Path,
     processing_file: Path,
@@ -806,6 +815,7 @@ def _drain_buffered_stream_text(
     suppress_output: bool = False,
     echo_state: Optional[_DelegatedInputEchoState] = None,
     password_prompt_state: Optional[_DelegatedPasswordPromptState] = None,
+    write_output: Callable[[str], None] | None = None,
 ) -> tuple[Optional[int], str]:
     while True:
         newline_index = buffered.find("\n")
@@ -838,8 +848,7 @@ def _drain_buffered_stream_text(
             segment = echo_state.filter_output(segment)
         if password_prompt_state is not None:
             password_prompt_state.observe_output(segment)
-        sys.stdout.write(segment)
-        sys.stdout.flush()
+        _write_stream_output(segment, write_output)
 
 
 def _split_safe_stream_text(buffered: str) -> tuple[str, str]:
@@ -873,6 +882,7 @@ def _flush_partial_stream_text(
     suppress_output: bool = False,
     echo_state: Optional[_DelegatedInputEchoState] = None,
     password_prompt_state: Optional[_DelegatedPasswordPromptState] = None,
+    write_output: Callable[[str], None] | None = None,
 ) -> str:
     safe_text, pending_text = _split_safe_stream_text(buffered)
     if safe_text and not suppress_output:
@@ -880,8 +890,7 @@ def _flush_partial_stream_text(
             safe_text = echo_state.filter_output(safe_text)
         if password_prompt_state is not None:
             password_prompt_state.observe_output(safe_text)
-        sys.stdout.write(safe_text)
-        sys.stdout.flush()
+        _write_stream_output(safe_text, write_output)
     return pending_text
 
 
@@ -896,6 +905,7 @@ def _drain_request_stream_output(
     suppress_output: bool = False,
     echo_state: Optional[_DelegatedInputEchoState] = None,
     password_prompt_state: Optional[_DelegatedPasswordPromptState] = None,
+    write_output: Callable[[str], None] | None = None,
 ) -> tuple[Optional[int], str, int, int]:
     while True:
         chunk_path = _stream_chunk_path(stream_file, next_chunk_index)
@@ -915,6 +925,7 @@ def _drain_request_stream_output(
             suppress_output=suppress_output,
             echo_state=echo_state,
             password_prompt_state=password_prompt_state,
+            write_output=write_output,
         )
         if exit_code is not None:
             return exit_code, buffered, offset, next_chunk_index
@@ -923,6 +934,7 @@ def _drain_request_stream_output(
             suppress_output=suppress_output,
             echo_state=echo_state,
             password_prompt_state=password_prompt_state,
+            write_output=write_output,
         )
     if next_chunk_index == 0 and stream_file.exists():
         with stream_file.open("rb") as stream:
@@ -940,6 +952,7 @@ def _drain_request_stream_output(
                 suppress_output=suppress_output,
                 echo_state=echo_state,
                 password_prompt_state=password_prompt_state,
+                write_output=write_output,
             )
             if exit_code is not None:
                 return exit_code, buffered, offset, next_chunk_index
@@ -948,6 +961,7 @@ def _drain_request_stream_output(
                 suppress_output=suppress_output,
                 echo_state=echo_state,
                 password_prompt_state=password_prompt_state,
+                write_output=write_output,
             )
     return None, buffered, offset, next_chunk_index
 
@@ -961,6 +975,7 @@ def _delegate_command_via_requests_dir(
     trace_output: Optional[Path] = None,
     capture_output: Optional[Path] = None,
     capture_input: Optional[Path] = None,
+    write_output: Callable[[str], None] | None = None,
 ) -> int:
     requests_path = Path(requests_dir)
     trace_export = trace_output is not None and "--trace-export" in payload["argv"]
@@ -1060,6 +1075,7 @@ def _delegate_command_via_requests_dir(
                 next_chunk_index=next_chunk_index,
                 echo_state=echo_state,
                 password_prompt_state=password_prompt_state,
+                write_output=write_output,
             )
             if exit_code is not None:
                 if trace_output is not None:
@@ -1102,6 +1118,7 @@ def _delegate_command_via_requests_dir(
                 next_chunk_index=next_chunk_index,
                 echo_state=echo_state,
                 password_prompt_state=password_prompt_state,
+                write_output=write_output,
             )
             if exit_code is not None:
                 if trace_output is not None:
@@ -1182,6 +1199,7 @@ def _delegate_command_via_http(
     *,
     cwd: str,
     emit_client_context: bool,
+    write_output: Callable[[str], None] | None = None,
 ) -> int:
     endpoint_candidates = _host_runner_endpoint_candidates()
     if not endpoint_candidates:
@@ -1229,15 +1247,16 @@ def _delegate_command_via_http(
                 request.add_header("Authorization", f"Bearer {token}")
             try:
                 with urllib_request.urlopen(request, timeout=timeout) as response:
-                    exit_code = 0
+                    exit_code = None
                     for raw_line in response:
                         line = raw_line.decode("utf-8", errors="replace")
                         parsed_exit_code = _parse_exit_code_line(line)
                         if parsed_exit_code is not None:
                             exit_code = parsed_exit_code
                             continue
-                        sys.stdout.write(line)
-                        sys.stdout.flush()
+                        _write_stream_output(line, write_output)
+                    if exit_code is None:
+                        raise HostRunnerError("Host runner response ended without an exit code.")
                     return exit_code
             except urllib_error.HTTPError as error:
                 error_string = error.read()
@@ -1275,6 +1294,7 @@ def delegate_command_to_host(
     trace_output: Optional[Path] = None,
     capture_output: Optional[Path] = None,
     capture_input: Optional[Path] = None,
+    write_output: Callable[[str], None] | None = None,
 ) -> int:
     command_list = list(command)
     if not command_list:
@@ -1288,9 +1308,10 @@ def delegate_command_to_host(
     requested_working_directory = cwd
     if requested_working_directory is None:
         requested_working_directory = os.getcwd()
-    working_directory = _normalize_host_delegated_cwd(
-        requested_working_directory,
-    )
+    if tuple(command_list) in (("matrix", "devel", "check"), ("matrix", "devel", "build")):
+        working_directory = str(Path(requested_working_directory).resolve(strict=True))
+    else:
+        working_directory = _normalize_host_delegated_cwd(requested_working_directory)
     payload = {
         "command": command_list,
         "argv": args_list,
@@ -1324,6 +1345,7 @@ def delegate_command_to_host(
                 trace_output=trace_output,
                 capture_output=capture_output,
                 capture_input=capture_input,
+                write_output=write_output,
             )
         except HostRunnerQueueUnavailableError as queue_error:
             if capture_output is not None:
@@ -1360,6 +1382,7 @@ def delegate_command_to_host(
                     payload,
                     cwd=working_directory,
                     emit_client_context=emit_client_context,
+                    write_output=write_output,
                 )
             except HostRunnerError as http_error:
                 raise HostRunnerError(
@@ -1378,6 +1401,7 @@ def delegate_command_to_host(
         payload,
         cwd=working_directory,
         emit_client_context=emit_client_context,
+        write_output=write_output,
     )
 
 
