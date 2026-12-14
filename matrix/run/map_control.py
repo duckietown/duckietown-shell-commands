@@ -268,7 +268,7 @@ class MapControl:
             if self._gym_only and settings.mode != "gym":
                 raise ValueError("This Engine uses shared memory and must stay in Gym mode.")
             if settings.environments > 1 and not self._can_replicate:
-                raise ValueError("Replication requires one Renderer and no physical links or asset building.")
+                raise ValueError("Multiple environments require one Renderer and no physical links or asset building.")
             return self._prepare(self._current, settings)
 
     def _prepare(self, selection: MapSelection, settings: EngineSettings) -> dict:

@@ -770,7 +770,7 @@ class DTCommand(DTCommandAbs):
             return
         if environments > 1 and not parsed.standalone:
             dtslogger.error("--environments requires --standalone; "
-                            "the Engine owns replication.")
+                            "set the environment count when starting the Engine.")
             return
         if parsed.no_spectator_cameras and parsed.no_tutorial:
             dtslogger.error("You cannot use --no-spectator-cameras and --no-tutorial together.")

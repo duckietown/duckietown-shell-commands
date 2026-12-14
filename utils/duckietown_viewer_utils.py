@@ -13,13 +13,13 @@ import time
 from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, TextIO, Tuple, Union
 
 import dockertown
 import requests
 from dockertown import Container
 from dockertown import DockerClient
-from dockertown.exceptions import NoSuchContainer, NoSuchImage
+from dockertown.exceptions import DockerException, NoSuchContainer, NoSuchImage
 from dt_data_api import DataClient
 
 import dt_shell
@@ -36,6 +36,7 @@ from utils.host_runner import (
 )
 from utils.docker_utils import get_client, get_endpoint_architecture, get_registry_to_use, pull_image
 from utils.duckietown_utils import USER_DATA_DIR, get_distro
+from utils.duckietown_viewer_options import SUPPORTED_OS_FAMILIES
 from utils.misc_utils import open_browser_url, versiontuple, random_string
 from utils.networking_utils import get_duckiebot_ip
 
@@ -47,7 +48,6 @@ APP_LOCAL_DIR = os.path.join(USER_DATA_DIR, APP_NAME)
 APP_RELEASES_DIR = os.path.join(APP_LOCAL_DIR, "releases")
 
 AVAHI_SOCKET = "/var/run/avahi-daemon/socket"
-SUPPORTED_OS_FAMILIES = ("linux", "macos", "windows")
 
 WindowArgs = Dict[str, Union[int, float, str]]
 
@@ -142,6 +142,22 @@ def build_host_viewer_command(
 
 def host_delegated_viewer_cwd() -> str:
     return host_runner_delegated_cwd()
+
+
+def stream_viewer_backend_logs(container: Container, output: TextIO) -> None:
+    def consume() -> None:
+        try:
+            print(dockertown.__version__, file=output, flush=True)
+            logs = container.logs(follow=True, stream=True)
+            if isinstance(logs, str):
+                print(logs, end="", file=output, flush=True)
+            else:
+                for _, line in logs:
+                    print(line.decode("utf-8", errors="replace"), end="", file=output, flush=True)
+        except (DockerException, OSError, subprocess.SubprocessError) as error:
+            dtslogger.warning(f"Could not stream Duckietown Viewer backend logs: {error}")
+
+    Thread(target=consume, daemon=True).start()
 
 
 def get_macos_app_executable(app_path: str) -> str:
@@ -479,6 +495,7 @@ def ensure_duckietown_viewer_installed(
     version: Optional[str] = None,
     update: bool = True,
     force: bool = False,
+    stdout: Optional[TextIO] = None,
 ) -> Optional[str]:
     """Download and install the Duckietown Viewer if a newer version is available.
 
@@ -498,6 +515,7 @@ def ensure_duckietown_viewer_installed(
         update: Whether to replace an existing installation with the latest
             version.
         force: Whether to reinstall an already installed target version.
+        stdout: Optional output stream for installer subprocesses.
 
     Returns:
         The installed version, or ``None`` when no release is available.
@@ -548,7 +566,7 @@ def ensure_duckietown_viewer_installed(
 
     # install
     dtslogger.info(f"{log_prefix}Installing...")
-    subprocess.check_call(["unzip", f"v{latest}.zip"], cwd=app_dir)
+    subprocess.check_call(["unzip", f"v{latest}.zip"], cwd=app_dir, stdout=stdout)
     # On macOS, extract the .app from the DMG
     if os_family == "macos" or os_family == "macos-arm64":
         dmg_pattern = os.path.join(app_dir, "*.dmg")
@@ -602,7 +620,7 @@ def ensure_duckietown_viewer_installed(
         dtslogger.info(
             f"{log_prefix}Running Windows installer silently..."
         )
-        subprocess.check_call([installer, "/S"])
+        subprocess.check_call([installer, "/S"], stdout=stdout)
         dtslogger.info(f"{log_prefix}Windows installer completed.")
     # clean up
     dtslogger.info(f"{log_prefix}Removing temporary files...")
@@ -1036,16 +1054,7 @@ class DuckietownViewerInstance:
 
         # in verbose mode we attach a log reader to the container
         if self._verbose:
-            def _consume_container_logs():
-                # consume logs
-                print(dockertown.__version__)
-                for (stream, line) in container.logs(follow=True, stream=True):
-                    line = line.decode("utf-8")
-                    print(line, end="")
-
-            # start log reader
-            log_reader = Thread(target=_consume_container_logs, daemon=True)
-            log_reader.start()
+            stream_viewer_backend_logs(container, sys.stdout)
 
         # save container
         self._backend = container
@@ -1098,7 +1107,11 @@ class DuckietownViewerInstance:
             # retry
             time.sleep(0.5)
 
-    def _start_frontend(self, fullscreen: Optional[bool], menu: Optional[bool], on_top: Optional[bool], enable_hardware_acceleration: Optional[bool], args: WindowArgs):
+    def _start_frontend(
+        self, fullscreen: Optional[bool], menu: Optional[bool], on_top: Optional[bool],
+        enable_hardware_acceleration: Optional[bool], args: WindowArgs, *,
+        wait_for_exit: bool = True, stdout: Optional[TextIO] = None,
+    ):
         """Locate the frontend binary and launch it as a subprocess.
 
         Builds the CLI argument list from the supplied options, resolves the
@@ -1116,6 +1129,8 @@ class DuckietownViewerInstance:
             args: Additional ``key``/``value`` pairs appended as
                 ``--key=value`` flags.  A ``"url"`` key overrides the backend
                 URL.
+            wait_for_exit: Keep the launch process attached to the window.
+            stdout: Optional output stream when attached.
         """
         app_config = ["--no-sandbox"]
         if "url" not in args.keys():
@@ -1135,12 +1150,21 @@ class DuckietownViewerInstance:
             app_bin = get_installed_windows_app_path()
         else:
             app_bin = get_path_to_binary(get_most_recent_version_installed(os_family), os_family)
+        if not app_bin:
+            raise UserError(f"Could not find the Duckietown Viewer executable for {os_family}.")
         # add extra arguments
         for k, v in args.items():
             app_config.append(f"--{k}={v}")
         # run the app
         dtslogger.info("Launching viewer...")
         popen_kwargs = {}
+        if stdout is not None:
+            popen_kwargs["stdout"] = stdout
+        if not wait_for_exit:
+            popen_kwargs.update(
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True,
+            )
         self._frontend_app_path = None
         if (os_family == "macos" or os_family == "macos-arm64") and app_bin.endswith(".app"):
             if not os.path.isdir(app_bin):
@@ -1152,8 +1176,8 @@ class DuckietownViewerInstance:
             environment.pop("ELECTRON_RUN_AS_NODE", None)
             popen_kwargs["env"] = environment
             popen_kwargs["stdin"] = subprocess.DEVNULL
-            app_cmd = ["open", "-n", "-W", app_bin, "--args"] + app_config
-            if self._verbose:
+            app_cmd = ["open", "-n", *(["-W"] if wait_for_exit else []), app_bin, "--args"] + app_config
+            if self._verbose and wait_for_exit:
                 launch_env = popen_kwargs["env"]
                 debug_log = tempfile.NamedTemporaryFile(
                     prefix="duckietown-viewer-",

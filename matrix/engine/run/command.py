@@ -99,7 +99,7 @@ class MatrixEngine:
         if environments > 1 and (
             parsed.renderers != 1 or parsed.links or parsed.build_assets
         ):
-            dtslogger.error("Replicated environments require one Renderer, no physical links, "
+            dtslogger.error("Multiple environments require one Renderer, no physical links, "
                             "and no --build-assets.")
             return False
         if parsed.profiler and parsed.live_profiler:
@@ -114,7 +114,7 @@ class MatrixEngine:
                             "cannot be used together.")
             return False
         if sandbox and environments > 1:
-            dtslogger.error("The sandbox map contains scripts and cannot be replicated. "
+            dtslogger.error("The sandbox map contains scripts and cannot run with multiple environments. "
                             "Use --embedded --map loop with --environments instead.")
             return False
         if parsed.embedded and not map:
