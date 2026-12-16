@@ -1,5 +1,5 @@
 # Shared ML training dependencies. PyTorch is installed for the selected device.
-duckietown-machine-learning[rl,benchmarks]==0.1.0
+duckietown-machine-learning[rl,benchmarks] @ git+https://github.com/duckietown/duckietown-machine-learning.git@8e91ce14d012a0d123526718487c78877a029cbf
 gymnasium==1.3.0
 numpy==1.26.4
 tensordict==0.8.3
