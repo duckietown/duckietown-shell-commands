@@ -71,19 +71,70 @@ class MatrixRendererLaunchTests(unittest.TestCase):
 
     def test_redundant_no_tutorial_option_is_rejected_before_launch(self):
         flags = ["--no-spectator-cameras", "--no-tutorial"]
-        parsed = self.parser.parse_args(flags)
+        self._assert_rejected_before_launch(
+            flags,
+            "You cannot use --no-spectator-cameras and --no-tutorial together.",
+            parsed=self.parser.parse_args(flags),
+        )
+
+    def test_invalid_profiler_options_are_rejected_before_launch(self):
+        reporting_requires_live = "--profiler-no-table and --profiler-report-interval require --live-profiler."
+        native_only = "--profiler-memory and --profiler-no-table require a native Renderer."
+        positive_interval = "--profiler-report-interval must be a positive number of seconds."
+        cases = (
+            (["--profiler-level", "counters"], "--profiler-level requires --profiler or --live-profiler."),
+            (["--profiler-memory"], "--profiler-memory requires --live-profiler."),
+            (["--profiler-no-table"], reporting_requires_live),
+            (["--profiler-report-interval", "1"], reporting_requires_live),
+            (["--live-profiler", "--profiler-report-interval", "0"], positive_interval),
+            (["--live-profiler", "--profiler-report-interval", "-1"], positive_interval),
+            (["--browser", "--live-profiler", "--profiler-memory"], native_only),
+            (["--browser", "--live-profiler", "--profiler-no-table"], native_only),
+        )
+        for flags, message in cases:
+            with self.subTest(flags=flags):
+                self._assert_rejected_before_launch(["--standalone", "--sandbox", *flags], message)
+
+    def test_nested_profiler_interval_still_rejects_non_integers(self):
+        for interval in ("1", True):
+            with self.subTest(interval=interval):
+                self._assert_rejected_before_launch(
+                    [],
+                    "--profiler-report-interval must be a positive number of seconds.",
+                    parsed=SimpleNamespace(
+                        standalone=True, sandbox=True, live_profiler=True,
+                        profiler_report_interval=interval,
+                    ),
+                )
+
+    def test_profiler_report_interval_accepts_one_second(self):
+        flags = ["--standalone", "--sandbox", "--live-profiler", "--profiler-report-interval", "1"]
+        make_engine = self.shell.include.matrix.engine.run.make_engine
+        make_engine.return_value = None
         with (
             patch.object(renderer_command.DTCommand, "parser", self.parser),
+            patch.object(renderer_command, "should_run_host_renderer_only", return_value=False),
             patch.object(renderer_command, "should_delegate_matrix_run", return_value=False),
             patch.object(renderer_command, "resolve_delegated_engine_host", return_value=None),
-            patch.object(renderer_command, "configure_renderer_launch") as configure,
             patch.object(renderer_command.dtslogger, "error") as error,
         ):
-            renderer_command.DTCommand.command(self.shell, flags, parsed=parsed)
+            renderer_command.DTCommand.command(self.shell, flags)
+        make_engine.assert_called_once()
+        error.assert_not_called()
+
+    def _assert_rejected_before_launch(self, flags, message, **kwargs):
+        with (
+            patch.object(renderer_command.DTCommand, "parser", self.parser),
+            patch.object(renderer_command, "should_run_host_renderer_only", return_value=False),
+            patch.object(renderer_command, "should_delegate_matrix_run", return_value=False),
+            patch.object(renderer_command, "resolve_delegated_engine_host", return_value=None),
+            patch.object(renderer_command, "configure_renderer_launch", return_value=None) as configure,
+            patch.object(renderer_command.dtslogger, "error") as error,
+        ):
+            renderer_command.DTCommand.command(self.shell, flags, **kwargs)
+        self.shell.include.matrix.engine.run.make_engine.assert_not_called()
         configure.assert_not_called()
-        error.assert_called_once_with(
-            "You cannot use --no-spectator-cameras and --no-tutorial together."
-        )
+        error.assert_called_once_with(message)
 
     def test_trace_observes_renderer_log_and_shutdown_in_every_verbosity_mode(self):
         for verbosity in ([], ["--verbose"], ["--profiler"], ["--live-profiler"]):
