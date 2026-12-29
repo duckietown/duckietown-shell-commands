@@ -1,3 +1,5 @@
+import os
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -135,6 +137,30 @@ class MatrixRendererLaunchTests(unittest.TestCase):
         self.shell.include.matrix.engine.run.make_engine.assert_not_called()
         configure.assert_not_called()
         error.assert_called_once_with(message)
+
+    def test_renderer_process_receives_the_capture_environment(self):
+        command = [
+            sys.executable, "-c", "import os; print(os.environ['MTL_CAPTURE_ENABLED'])",
+        ]
+        terminals = [None]
+        if renderer_command.pty is not None:
+            terminals.append(renderer_command.pty)
+        for terminal in terminals:
+            with (
+                self.subTest(use_pty=terminal is not None),
+                patch.object(renderer_command, "pty", terminal),
+            ):
+                process, stream = renderer_command.launch_renderer_process(
+                    command, env=dict(os.environ, MTL_CAPTURE_ENABLED="1"),
+                )
+                try:
+                    with stream:
+                        self.assertEqual(process.wait(timeout=5), 0)
+                        self.assertEqual(stream.readline().strip(), b"1")
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
 
     def test_trace_observes_renderer_log_and_shutdown_in_every_verbosity_mode(self):
         for verbosity in ([], ["--verbose"], ["--profiler"], ["--live-profiler"]):
